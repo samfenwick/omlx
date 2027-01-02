@@ -740,6 +740,44 @@ class TestSTTEnginePromptBiasing:
         assert "system_prompt" not in generate_kwargs
 
     @pytest.mark.asyncio
+    async def test_prompt_maps_to_context_for_vibevoice_style(self, tmp_path):
+        """Context-hook backends (VibeVoice-ASR, Fun-ASR-Nano) get the prompt as context."""
+        from omlx.engine.stt import STTEngine
+
+        generate_kwargs = {}
+
+        class FakeModel:
+            def generate(self, audio_path, *, context=None, **kwargs):
+                generate_kwargs["context"] = context
+                generate_kwargs.update(kwargs)
+                return SimpleNamespace(
+                    text="ok", language=None, segments=[], total_time=0.1,
+                )
+
+        engine = STTEngine("vibevoice-asr")
+        engine._model = FakeModel()
+
+        await engine.transcribe(self._wav(tmp_path), prompt="ZyntriQix, Digique")
+
+        assert generate_kwargs["context"] == "ZyntriQix, Digique"
+        assert "prompt" not in generate_kwargs
+        assert "system_prompt" not in generate_kwargs
+        assert "initial_prompt" not in generate_kwargs
+
+    def test_prompt_maps_to_context_for_real_context_backends(self):
+        """The pinned mlx-audio context backends receive the prompt as context."""
+        from mlx_audio.stt.models.fun_asr_nano.fun_asr_nano import FunASRNano
+        from mlx_audio.stt.models.vibevoice_asr.vibevoice_asr import Model
+
+        from omlx.engine.stt import _map_stt_prompt_kwargs
+
+        for cls in (Model, FunASRNano):
+            model = cls.__new__(cls)
+            assert _map_stt_prompt_kwargs(model, "ZyntriQix, Digique") == {
+                "context": "ZyntriQix, Digique"
+            }
+
+    @pytest.mark.asyncio
     async def test_prompt_dropped_for_backends_without_hook(self, tmp_path):
         """Backends with no biasing hook never see the field and never fail."""
         from omlx.engine.stt import STTEngine
